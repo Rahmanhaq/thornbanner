@@ -59,7 +59,7 @@ export function drawTerrain(ctx, board, time = 0) {
       ctx.moveTo(px + CELL / 2, py + 8); ctx.lineTo(px + CELL - 4, py + CELL - 6); ctx.lineTo(px + CELL / 2, py + CELL - 6); ctx.closePath(); ctx.fill();
       label(ctx, px, py, 'HIGH');
     } else if (ch === '~' || ch === 'F') {
-      ctx.fillStyle = ch === '~' ? '#3d7ea6' : '#5b97b5'; ctx.fillRect(px, py, CELL, CELL);
+      ctx.fillStyle = ch === '~' ? '#2b74ad' : '#4d94bd'; ctx.fillRect(px, py, CELL, CELL);
       ctx.strokeStyle = 'rgba(230,245,255,0.65)'; ctx.lineWidth = 2;
       for (let i = 0; i < 2; i++) {
         const wy = py + 16 + i * 24 + Math.sin(time / 700 + x + i) * 2;
@@ -101,11 +101,13 @@ export function drawTerrain(ctx, board, time = 0) {
   ctx.strokeRect(BOARD_X - 1, BOARD_Y - 1, COLS * CELL + 2, ROWS * CELL + 2);
 }
 function label(ctx, px, py, text) {
-  ctx.font = '700 9px Georgia, serif';
-  const w = ctx.measureText(text).width + 8;
-  ctx.fillStyle = 'rgba(18,22,14,0.72)'; roundRect(ctx, px + 3, py + CELL - 15, w, 12, 4); ctx.fill();
-  ctx.fillStyle = '#f3ead2'; ctx.textBaseline = 'middle';
-  ctx.fillText(text, px + 7, py + CELL - 8.5);
+  ctx.font = '800 11px Georgia, serif';
+  const w = ctx.measureText(text).width + 10;
+  ctx.fillStyle = 'rgba(14,18,10,0.85)'; roundRect(ctx, px + 2, py + CELL - 17, w, 15, 4); ctx.fill();
+  ctx.strokeStyle = 'rgba(243,234,210,0.55)'; ctx.lineWidth = 1;
+  roundRect(ctx, px + 2, py + CELL - 17, w, 15, 4); ctx.stroke();
+  ctx.fillStyle = '#fff6dd'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, px + 7, py + CELL - 9);
 }
 
 // One unit: shadow, body in class colour, silhouette gear, face, HP bar,
@@ -115,6 +117,9 @@ export function drawUnit(ctx, u, time = 0) {
   const bob = u.alive && !u.acted ? Math.sin(time / 450 + u.id) * 1.6 : 0;
   ctx.save();
   ctx.translate(px, py + bob);
+  // Bosses and brutes tower; everyone reads bigger at contact-sheet size.
+  const scale = u.kind === 'tyrant' ? 1.42 : u.kind === 'brute' ? 1.26 : u.kind === 'warden' ? 1.18 : 1.14;
+  ctx.scale(scale, scale);
   ctx.fillStyle = 'rgba(20,30,15,0.35)';
   ctx.beginPath(); ctx.ellipse(0, 20 - bob, 17, 6, 0, 0, 7); ctx.fill();
   if (!u.alive) {
@@ -149,19 +154,19 @@ export function drawUnit(ctx, u, time = 0) {
   ctx.restore();
   if (!u.alive) return;
   // HP bar
-  const w = 40, frac = Math.max(0, u.hp / u.maxHp);
-  ctx.fillStyle = 'rgba(15,18,12,0.85)'; roundRect(ctx, px - w / 2, py + 23, w, 8, 3); ctx.fill();
+  const w = 46, frac = Math.max(0, u.hp / u.maxHp);
+  ctx.fillStyle = 'rgba(12,15,9,0.9)'; roundRect(ctx, px - w / 2, py + 24, w, 10, 3); ctx.fill();
   ctx.fillStyle = frac > 0.5 ? '#69c24a' : frac > 0.25 ? '#e0a83c' : '#d84a35';
-  if (frac > 0) { roundRect(ctx, px - w / 2 + 1, py + 24, (w - 2) * frac, 6, 2); ctx.fill(); }
-  ctx.font = '700 9px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff'; ctx.fillText(`${u.hp}`, px, py + 27.5);
+  if (frac > 0) { roundRect(ctx, px - w / 2 + 1, py + 25, (w - 2) * frac, 8, 2); ctx.fill(); }
+  ctx.font = '800 10px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff'; ctx.fillText(`${u.hp}`, px, py + 29.5);
   ctx.textAlign = 'left';
   // glyph badge
-  ctx.fillStyle = enemy ? '#7e1f16' : '#274e78';
-  ctx.beginPath(); ctx.arc(px - 20, py - 22, 9, 0, 7); ctx.fill();
-  ctx.strokeStyle = '#f3ead2'; ctx.lineWidth = 1.4; ctx.stroke();
-  ctx.fillStyle = '#fff'; ctx.font = '700 11px Georgia, serif'; ctx.textAlign = 'center';
-  ctx.fillText(u.glyph, px - 20, py - 21.5); ctx.textAlign = 'left';
+  ctx.fillStyle = enemy ? '#8f2418' : '#274e78';
+  ctx.beginPath(); ctx.arc(px - 23, py - 26, 10.5, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#f3ead2'; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.font = '800 12px Georgia, serif'; ctx.textAlign = 'center';
+  ctx.fillText(u.glyph, px - 23, py - 25.5); ctx.textAlign = 'left';
 }
 
 function drawGear(ctx, u) {

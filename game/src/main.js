@@ -358,19 +358,21 @@ function drawOverlays() {
   // Range overlay first (translucent red — never hides the board),
   // then movement tiles (translucent blue) on top.
   for (const t of rangeTiles(battle.board, sel)) {
-    ctx.fillStyle = 'rgba(216,64,44,0.30)';
+    ctx.fillStyle = 'rgba(224,52,36,0.38)';
     ctx.fillRect(BOARD_X + t.x * CELL + 2, BOARD_Y + t.y * CELL + 2, CELL - 4, CELL - 4);
-    ctx.strokeStyle = 'rgba(255,90,70,0.75)'; ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(255,110,88,0.95)'; ctx.lineWidth = 2.2;
     ctx.strokeRect(BOARD_X + t.x * CELL + 2.5, BOARD_Y + t.y * CELL + 2.5, CELL - 5, CELL - 5);
   }
   if (battle.field) {
     for (const k of battle.field.dist.keys()) {
       const [x, y] = k.split(',').map(Number);
       if (x === sel.x && y === sel.y) continue;
-      ctx.fillStyle = 'rgba(64,140,255,0.34)';
+      ctx.fillStyle = 'rgba(52,132,255,0.42)';
       ctx.fillRect(BOARD_X + x * CELL + 2, BOARD_Y + y * CELL + 2, CELL - 4, CELL - 4);
-      ctx.fillStyle = 'rgba(220,238,255,0.9)';
-      ctx.beginPath(); ctx.arc(BOARD_X + x * CELL + CELL / 2, BOARD_Y + y * CELL + CELL / 2, 4, 0, 7); ctx.fill();
+      ctx.strokeStyle = 'rgba(170,212,255,0.85)'; ctx.lineWidth = 1.6;
+      ctx.strokeRect(BOARD_X + x * CELL + 2.5, BOARD_Y + y * CELL + 2.5, CELL - 5, CELL - 5);
+      ctx.fillStyle = 'rgba(235,246,255,0.95)';
+      ctx.beginPath(); ctx.arc(BOARD_X + x * CELL + CELL / 2, BOARD_Y + y * CELL + CELL / 2, 4.5, 0, 7); ctx.fill();
     }
     if (hover && battle.field.dist.has(key(hover.x, hover.y))) {
       ctx.strokeStyle = '#ffd873'; ctx.lineWidth = 3.4; ctx.setLineDash([7, 5]);
@@ -395,13 +397,30 @@ function drawOverlays() {
     ctx.beginPath(); ctx.arc(p.px, p.py, 25 + Math.sin(performance.now() / 220) * 2, 0, 7); ctx.stroke();
   }
   const sp = tileCenter(sel.x, sel.y);
-  ctx.strokeStyle = '#ffd873'; ctx.lineWidth = 3.6;
-  ctx.beginPath(); ctx.arc(sp.px, sp.py, 27, 0, 7); ctx.stroke();
-  pill(ctx, sp.px - 34, sp.py - 52, sel.name.toUpperCase(), { size: 12, bg: '#274e78', border: '#ffd873' });
+  ctx.strokeStyle = '#ffd873'; ctx.lineWidth = 3.8;
+  ctx.beginPath(); ctx.arc(sp.px, sp.py, 28, 0, 7); ctx.stroke();
+  pill(ctx, sp.px - 38, sp.py - 58, sel.name.toUpperCase(), { size: 13, bg: '#274e78', border: '#ffd873' });
   if (battle.previewTarget && battle.previewTarget.alive) {
     const tp = tileCenter(battle.previewTarget.x, battle.previewTarget.y);
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.6; ctx.setLineDash([6, 4]);
-    ctx.beginPath(); ctx.arc(tp.px, tp.py, 30, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    // Attacker → target arrow: who is about to hit whom, in one glance.
+    const ang = Math.atan2(tp.py - sp.py, tp.px - sp.px);
+    ctx.strokeStyle = '#ffd873'; ctx.lineWidth = 3.4; ctx.setLineDash([9, 6]);
+    ctx.beginPath();
+    ctx.moveTo(sp.px + Math.cos(ang) * 32, sp.py + Math.sin(ang) * 32);
+    ctx.lineTo(tp.px - Math.cos(ang) * 36, tp.py - Math.sin(ang) * 36);
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#ffd873';
+    ctx.beginPath();
+    ctx.moveTo(tp.px - Math.cos(ang) * 30, tp.py - Math.sin(ang) * 30);
+    ctx.lineTo(tp.px - Math.cos(ang - 0.45) * 46, tp.py - Math.sin(ang - 0.45) * 46);
+    ctx.lineTo(tp.px - Math.cos(ang + 0.45) * 46, tp.py - Math.sin(ang + 0.45) * 46);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.8; ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.arc(tp.px, tp.py, 31, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    const label = battle.previewTarget.name.toUpperCase();
+    ctx.font = '800 13px Georgia, serif';
+    pill(ctx, tp.px - ctx.measureText(label).width / 2 - 10, tp.py - 60, label,
+      { size: 13, bg: '#8f2418', border: '#ffb3a3' });
   }
 }
 
@@ -444,20 +463,22 @@ function drawSidePanel() {
   // Damage preview — the commit panel.
   const tgt = battle.previewTarget;
   if (sel && tgt && tgt.alive) {
-    panel(X + 14, y, Wp - 28, 118);
+    panel(X + 14, y, Wp - 28, 132);
     const inRange = canHitFrom(battle.board, sel, tgt);
     text(`⚔ ${sel.name} → ${tgt.name} (${tgt.className})`, X + 30, y + 24, 18, '#fff', true);
     if (inRange) {
       const p = previewAttack(battle.board, battle.units, sel, tgt);
-      text(`Damage ${p.dmg}${p.lethal ? '  ☠ LETHAL' : ''}   Hit ${p.hit}%   Crit ${p.crit}% (${p.critDmg})`, X + 30, y + 52, 17, '#ffd873', true);
-      text(p.counter ? `Counterattack back: ${p.counter.dmg} dmg at ${p.counter.hit}%` : 'No counterattack — safe shot.', X + 30, y + 76, 14.5, '#ffb3a3');
-      text(p.notes.join(' · ') || 'Clean shot, no terrain tricks.', X + 30, y + 98, 13, '#bcd6ff');
+      text(`Damage ${p.dmg}${p.lethal ? ' ☠LETHAL' : ''} · Hit ${p.hit}% · Crit ${p.crit}%`, X + 30, y + 50, 16.5, '#ffd873', true);
+      text(p.counter ? `Counterattack back: ${p.counter.dmg} dmg at ${p.counter.hit}%` : 'No counterattack — safe shot.', X + 30, y + 72, 14.5, '#ffb3a3');
+      const notes = p.notes.length ? p.notes : ['Clean shot, no terrain tricks.'];
+      text(notes.slice(0, 2).join(' · '), X + 30, y + 94, 12.5, '#bcd6ff');
+      if (notes.length > 2) text(notes.slice(2).join(' · '), X + 30, y + 113, 12.5, '#bcd6ff');
       button(X + Wp - 176, y + 34, 148, 48, '⚔ ATTACK', () => doAttack(tgt), { bg: '#8f2418', border: '#ffd873', size: 18 });
     } else {
       text(`Out of range (${manhattan(sel, tgt)} tiles; ${sel.name} reaches ${sel.minRange}-${sel.maxRange}). Move first.`, X + 30, y + 54, 15, '#ffb3a3');
       text(`${tgt.className}: HP ${tgt.hp}/${tgt.maxHp} · Dmg ${tgt.dmg} · Move ${tgt.move}`, X + 30, y + 80, 13.5, '#b9c4a6');
     }
-    y += 130;
+    y += 144;
   }
   // Battle log
   text('BATTLE LOG', X + 18, y + 6, 13, '#8a7a52', true);
@@ -562,6 +583,16 @@ function drawTitle(time) {
   button(384, 482, 240, 50, muted ? '🔇 Sound Off' : '🔊 Sound On', () => toggleMute());
   text('Click unit → blue tile moves → red-ringed enemy previews → click again strikes.', 68, 578, 16, '#ffe9b8', true);
   text('Tab cycles units · Space ends turn · Esc cancels · M mute · H help', 68, 606, 15, '#b9c4a6');
+  // The company itself, lined up on the hedge — six silhouettes, six names.
+  pill(ctx, 742, 512, 'THE COMPANY — 6 CLASSES', { size: 14, bg: '#31481f', border: '#ffd873' });
+  COMPANY.forEach((c, i) => {
+    const px = 786 + i * 84, py = 612;
+    const u = makeUnit(c.cls, 'player', (px - 48) / CELL, (py - 124) / CELL, c.name);
+    u.id = i + 1;
+    drawUnit(ctx, u, time);
+    text(c.name, px, py + 48, 14, '#fff', true, 'center');
+    text(CLASSES[c.cls].name, px, py + 68, 11.5, '#ffd873', false, 'center');
+  });
   if (save.glory) text(`Campaign glory so far: ${save.glory} · maps unlocked ${save.unlocked}/8`, 68, 644, 15, '#ffd873');
   if (showHelp) drawHelp();
 }
@@ -618,9 +649,13 @@ function drawCampaign() {
   COMPANY.forEach((c, i) => {
     const cls = CLASSES[c.cls], x = 56 + i * 198;
     panel(x, 570, 186, 96);
-    text(`${cls.glyph} ${c.name}`, x + 14, 594, 17, '#fff', true);
-    text(cls.name, x + 14, 618, 14, '#ffd873');
-    text(`HP ${cls.hp} · Dmg ${cls.dmg} · Rng ${cls.minRange}-${cls.maxRange}`, x + 14, 640, 12.5, '#b9c4a6');
+    const u = makeUnit(c.cls, 'player', (x + 34 - 48) / CELL, (612 - 124) / CELL, c.name);
+    u.id = i + 1;
+    drawUnit(ctx, u, 0);
+    text(`${cls.glyph} ${c.name}`, x + 64, 590, 17, '#fff', true);
+    text(cls.name, x + 64, 612, 14, '#ffd873');
+    text(`✦ ${cls.ability}`, x + 64, 632, 12, '#e2b6ff');
+    text(`HP ${cls.hp} · Dmg ${cls.dmg} · Rng ${cls.minRange}-${cls.maxRange}`, x + 64, 652, 11.5, '#b9c4a6');
   });
   button(1030, 40, 194, 48, '← Title', () => { screen = 'title'; });
   text('Click a map node to fight. Win to unlock the next; medals by par turns and keeping everyone alive.', 56, 512, 15, '#d9e6c8');
@@ -688,36 +723,43 @@ function stageShot(name) {
     startBattle(7);
     const place = (u, x, y, hp) => { u.x = x; u.y = y; if (hp) u.hp = hp; };
     const P = players(), E = enemies();
-    place(P[5], 6, 4, 19); place(P[0], 5, 5, 14); place(P[1], 3, 6); place(P[3], 5, 6, 12);
+    place(P[5], 6, 4, 19); place(P[0], 5, 4, 14); place(P[1], 3, 6); place(P[3], 5, 6, 12);
     place(P[2], 7, 6); place(P[4], 4, 7);
-    place(E[0], 6, 3, 21); // Tyrant, wounded, Hollis in his face
-    place(E[2], 7, 5, 12);
+    place(E[0], 6, 3, 21); // Tyrant, wounded, Hollis in his face, Bram flanking
+    place(E[1], 7, 4, 12); place(E[2], 8, 5, 9);
     battle.turn = 6;
     battle.log = ['Wren → Thorn Tyrant: MISS — 61% vs Thorn Hedge cover -25% hit',
       'Bram hits Brute for 13 (CRIT) — fallen!', 'Sera rallies the company (+6 HP around the banner)',
       'Objective: Defeat the Thorn Tyrant.'];
     battle.floaters = [
-      { x: 6, y: 3, text: 'CRIT 13!', color: '#ffd873', t: performance.now() + 600 },
-      { x: 5, y: 4, text: 'counter 9', color: '#ffb3a3', t: performance.now() + 300 },
+      { x: 7, y: 4, text: 'CRIT 13!', color: '#ffd873', t: performance.now() + 1800 },
+      { x: 8, y: 5, text: 'ROOTED -3', color: '#a8c686', t: performance.now() + 1600 },
     ];
     selectUnit(P[5]); // Warden beside the Tyrant
     battle.previewTarget = E[0];
     return;
   }
-  // cover: hero battle, mid-fight, every required element in one frame
+  // cover: hero battle, mid-fight, every required element in one frame —
+  // Wren on high ground, Sera's banner behind her, Bram flanking the
+  // Crossbow hiding in the hedge: banner + flank + cover + high ground
+  // all priced into one damage preview.
   startBattle(0);
   const place = (u, x, y, hp) => { u.x = x; u.y = y; if (hp) u.hp = hp; };
   const P = players(), E = enemies();
   place(P[1], 2, 1);            // Wren the Archer on high ground
-  place(P[0], 3, 4, 17); place(P[5], 4, 5, 26); place(P[3], 2, 5);
-  place(P[2], 1, 6); place(P[4], 1, 3);
+  place(P[3], 2, 3);            // Sera's banner within 2 — aura in the preview
+  place(P[0], 4, 2, 17);        // Bram beside the Crossbow — flanked
+  place(P[5], 4, 5, 26); place(P[2], 1, 6); place(P[4], 1, 4);
   place(E[2], 5, 2, 11);        // Crossbow inside the hedge — cover in the preview
-  place(E[0], 6, 4, 13); place(E[1], 7, 5); place(E[3], 8, 6, 9); place(E[4], 9, 3);
+  place(E[0], 6, 4, 13); place(E[1], 7, 5); place(E[3], 8, 6, 9); place(E[4], 7, 2);
   P[3].acted = true;
   battle.turn = 3;
   battle.log = ['Bram hits Raider for 11 — flanked!', "Sera's banner: allies within 2 deal +2",
     'Hollis roots the Skirmisher in place', 'Objective: Rout the raiders.'];
-  battle.floaters = [{ x: 6, y: 4, text: '11', color: '#ffffff', t: performance.now() + 500 }];
+  battle.floaters = [
+    { x: 6, y: 4, text: '11 flanked!', color: '#ffffff', t: performance.now() + 1800 },
+    { x: 4, y: 5, text: 'ROOTED', color: '#a8c686', t: performance.now() + 1500 },
+  ];
   selectUnit(P[1]);
   battle.previewTarget = E[2];
 }
