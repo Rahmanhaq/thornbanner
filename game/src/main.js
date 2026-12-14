@@ -10,7 +10,7 @@ import { COLS, ROWS, TERRAIN, terrainAt, movementField, rangeTiles, canHitFrom, 
 import { CLASSES, ENEMY_KINDS, COMPANY, makeUnit } from './unit-classes.js';
 import { MAPS } from './campaign-maps.js';
 import { previewAttack, resolveStrike } from './damage-preview.js';
-import { planEnemyMove } from './enemy-ai.js';
+import { planEnemyMove, enemyIntent } from './enemy-ai.js';
 import { CELL, BOARD_X, BOARD_Y, tileCenter, drawTerrain, drawUnit, pill, roundRect } from './render-board.js';
 import { sfx, toggleMute, muted } from './sound.js';
 import { WEATHER, weatherMod, comboBonus } from './weather-and-combos.js';
@@ -55,6 +55,7 @@ function startBattle(mapIdx, opts = {}) {
     log: [], floaters: [], glory: 0, fallen: [], over: false, result: null,
     weather: map.weather || 'clear', combo: 0, bestCombo: 0, reinforced: false,
     skirmish: !!opts.skirmish, busy: false, preMove: null, startedAt: performance.now(),
+    showIntents: true, intentCache: null,
   };
   log(map.intro);
   log(`Objective: ${map.objective}. Secondary: ${map.secondary} (+50 glory).`);
@@ -494,6 +495,56 @@ function drawOverlays() {
   }
 }
 
+function drawIntents() {
+  // 👁 Enemy intent: crimson dashed arrows from each foe to the company
+  // member its brain means to strike next turn, pill = damage it would deal.
+  // Computed by the real AI (enemyIntent), cached until the board changes.
+  if (!battle.showIntents || battle.phase !== 'player' || battle.over) return;
+  const sig = battle.units.map(u => `${u.x},${u.y},${u.hp},${u.alive ? 1 : 0},${u.rooted}`).join('|')
+    + battle.weather;
+  if (!battle.intentCache || battle.intentCache.sig !== sig) {
+    battle.intentCache = {
+      sig,
+      list: enemies().filter(e => e.alive)
+        .map(e => enemyIntent(battle.board, battle.units, e, battle.weather))
+        .filter(i => i.target),
+    };
+  }
+  const placedLabels = [];
+  for (const intent of battle.intentCache.list) {
+    const a = tileCenter(intent.enemy.x, intent.enemy.y);
+    const b = tileCenter(intent.target.x, intent.target.y);
+    const ang = Math.atan2(b.py - a.py, b.px - a.px);
+    const lethal = intent.preview.lethal;
+    ctx.strokeStyle = lethal ? 'rgba(255,64,48,0.95)' : 'rgba(224,72,52,0.78)';
+    ctx.lineWidth = lethal ? 3.6 : 2.8; ctx.setLineDash([7, 6]);
+    ctx.beginPath();
+    ctx.moveTo(a.px + Math.cos(ang) * 26, a.py + Math.sin(ang) * 26);
+    ctx.lineTo(b.px - Math.cos(ang) * 34, b.py - Math.sin(ang) * 34);
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = lethal ? '#ff4030' : '#e04834';
+    ctx.beginPath();
+    ctx.moveTo(b.px - Math.cos(ang) * 29, b.py - Math.sin(ang) * 29);
+    ctx.lineTo(b.px - Math.cos(ang - 0.5) * 43, b.py - Math.sin(ang - 0.5) * 43);
+    ctx.lineTo(b.px - Math.cos(ang + 0.5) * 43, b.py - Math.sin(ang + 0.5) * 43);
+    ctx.closePath(); ctx.fill();
+    // target ring + damage pill at the midpoint
+    ctx.strokeStyle = 'rgba(255,96,80,0.9)'; ctx.lineWidth = 2.4; ctx.setLineDash([4, 5]);
+    ctx.beginPath(); ctx.arc(b.px, b.py, 27, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    const label = `${lethal ? '☠ ' : ''}${intent.preview.dmg} → ${intent.target.name}`;
+    ctx.font = '800 12px Georgia, serif';
+    // Offset the pill off the arrow line, alternating sides, and skip it
+    // entirely when another pill already sits there — arrows always show.
+    const side = intent.enemy.id % 2 ? 1 : -1;
+    const mx = (a.px + b.px) / 2 - Math.sin(ang) * 17 * side;
+    const my = (a.py + b.py) / 2 + Math.cos(ang) * 17 * side;
+    if (!lethal && placedLabels.some(q => Math.hypot(q.x - mx, q.y - my) < 52)) continue;
+    placedLabels.push({ x: mx, y: my });
+    pill(ctx, mx - ctx.measureText(label).width / 2 - 9, my - 13, label,
+      { size: 12, bg: lethal ? '#8f2418' : 'rgba(90,24,16,0.92)', border: '#ffb3a3' });
+  }
+}
+
 function drawSidePanel() {
   const X = 712, Wp = 548;
   panel(X, 56, Wp, 648);
@@ -504,6 +555,8 @@ function drawSidePanel() {
   pill(ctx, X + 18, 128, `${wth.icon} ${wth.name.toUpperCase()}`, { size: 14, bg: '#274e78', border: '#bcd6ff' });
   pill(ctx, X + 196, 128, battle.combo >= 2 ? `🔥 COMBO x${battle.combo} (+${comboBonus(battle.combo)} dmg)` : `Combo x${battle.combo}`,
     { size: 14, bg: battle.combo >= 2 ? '#8f5a18' : 'rgba(60,60,52,0.9)', border: '#ffd873' });
+  pill(ctx, X + 408, 128, battle.showIntents ? '👁 ENEMY INTENT' : '👁 intent off (I)',
+    { size: 13, bg: battle.showIntents ? '#8f2418' : 'rgba(60,60,52,0.9)', border: '#ffb3a3' });
   text(`★ Secondary objective: ${battle.map.secondary} (+50 glory)`, X + 18, 168, 13.5, '#ffe9b8', true);
   const sel = battle.selected;
   let y = 198;
@@ -584,6 +637,7 @@ function drawBattle(time) {
   drawOverlays();
   const sorted = battle.units.slice().sort((a, b) => a.y - b.y);
   for (const u of sorted) { if (u.flash > 0) u.flash -= 0.04; drawUnit(ctx, u, time); }
+  drawIntents();
   // cursor
   ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2;
   ctx.strokeRect(BOARD_X + cursor.x * CELL + 4.5, BOARD_Y + cursor.y * CELL + 4.5, CELL - 9, CELL - 9);
@@ -697,7 +751,7 @@ function drawTitle(time) {
     x += pill(ctx, x, 292, s, { size: 15, bg: '#31481f', border: '#d8c9a3' }) + 10;
   }
   x = 64;
-  for (const s of ['combo chains', 'secondary objectives', 'reinforcements', 'memorial wall']) {
+  for (const s of ['combo chains', '👁 enemy intents', 'secondary objectives', 'memorial wall']) {
     x += pill(ctx, x, 338, s, { size: 15, bg: '#274e78', border: '#bcd6ff' }) + 10;
   }
   button(64, 404, 300, 60, '▶ CAMPAIGN', () => { screen = 'campaign'; }, { bg: '#31481f', border: '#ffd873', size: 24 });
@@ -705,7 +759,7 @@ function drawTitle(time) {
   button(64, 482, 300, 50, '📖 How to Play', () => { showHelp = !showHelp; });
   button(384, 482, 240, 50, muted ? '🔇 Sound Off' : '🔊 Sound On', () => toggleMute());
   text('Click unit → blue tile moves → red-ringed enemy previews → click again strikes.', 68, 578, 16, '#ffe9b8', true);
-  text('Tab cycles units · Space ends turn · Esc cancels · M mute · H help', 68, 606, 15, '#b9c4a6');
+  text('Tab cycles units · Space ends turn · I enemy intent · Esc cancels · M mute · H help', 68, 606, 15, '#b9c4a6');
   // The company itself, lined up on the hedge — six silhouettes, six names.
   pill(ctx, 742, 512, 'THE COMPANY — 6 CLASSES', { size: 14, bg: '#31481f', border: '#ffd873' });
   COMPANY.forEach((c, i) => {
@@ -745,6 +799,8 @@ function drawHelp() {
     'Kills + abilities chain a COMBO: +1 damage per link (max +3).',
     '★ Secondary objective per map pays +50 glory; reinforcements may',
     'march in mid-battle; the fallen are carved on the memorial wall.',
+    '👁 Red intent arrows show whom each enemy means to strike, and for',
+    'how much — move the target, root the attacker, or kill it first. (I)',
   ];
   lines.forEach((l, i) => text(l, 348, 168 + i * 23, 16, '#f3ead2'));
   button(540, 566, 200, 46, 'Close (H)', () => { showHelp = false; });
@@ -823,6 +879,7 @@ canvas.addEventListener('click', e => {
 window.addEventListener('keydown', e => {
   if (e.key === 'm' || e.key === 'M') toggleMute();
   if (e.key === 'h' || e.key === 'H') showHelp = !showHelp;
+  if ((e.key === 'i' || e.key === 'I') && battle) battle.showIntents = !battle.showIntents;
   if (screen !== 'battle' || !battle) return;
   if (e.key === 'Escape') { battle.abilityMode = false; battle.previewTarget = null; showHelp = false; }
   if (e.key === ' ' && battle.phase === 'player') { e.preventDefault(); endTurn(); }
@@ -989,6 +1046,21 @@ async function autotest() {
     maybeEnrage(tyrant);
     ok('tyrant enrages: +2 dmg, +1 range', tyrant.enraged && tyrant.dmg === 13 && tyrant.maxRange === 3);
     ok('every map has weather + secondary', MAPS.every(m => WEATHER[m.weather] && m.secondary));
+    // enemy intent telegraphs the real AI plan, with honest numbers
+    startBattle(0);
+    const raider = enemies()[0], victim = players()[0];
+    raider.x = victim.x + 2; raider.y = victim.y;
+    const intent = enemyIntent(battle.board, battle.units, raider, battle.weather);
+    ok('intent names a company target', !!intent.target && intent.target.side === 'player');
+    const plan = planEnemyMove(battle.board, battle.units, raider);
+    ok('intent matches the AI plan', intent.target === plan.target
+      && intent.dest.x === plan.dest.x && intent.dest.y === plan.dest.y);
+    ok('intent preview is honest', intent.preview.dmg >= raider.dmg
+      && intent.preview.hit >= 5 && intent.preview.hit <= 98);
+    victim.hp = 1;
+    const lethalIntent = enemyIntent(battle.board, battle.units, raider, battle.weather);
+    ok('intent flags a lethal strike', !lethalIntent.target || lethalIntent.preview.lethal
+      || lethalIntent.target !== victim);
   } catch (err) {
     results.push('FAIL exception: ' + err.message);
   }

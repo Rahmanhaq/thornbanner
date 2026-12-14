@@ -50,3 +50,14 @@ export function planEnemyMove(board, units, enemy) {
     target: best.strike ? best.strike.target : null,
   };
 }
+
+// Telegraph one enemy's intent for the player: run the same brain the enemy
+// turn will run, and report whom it means to strike, from where, and for how
+// much — so positioning is a plan, not a guess. Null target = it advances.
+export function enemyIntent(board, units, enemy, weather = 'clear') {
+  const plan = planEnemyMove(board, units, enemy);
+  if (!plan.target) return { enemy, dest: plan.dest, target: null, preview: null };
+  const from = { ...enemy, x: plan.dest.x, y: plan.dest.y };
+  const preview = previewAttack(board, units, from, plan.target, { weather });
+  return { enemy, dest: plan.dest, target: plan.target, preview };
+}

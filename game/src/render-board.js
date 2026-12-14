@@ -118,10 +118,14 @@ export function drawUnit(ctx, u, time = 0) {
   ctx.save();
   ctx.translate(px, py + bob);
   // Bosses and brutes tower; everyone reads bigger at contact-sheet size.
-  const scale = u.kind === 'tyrant' ? 1.42 : u.kind === 'brute' ? 1.26 : u.kind === 'warden' ? 1.18 : 1.14;
+  const scale = u.kind === 'tyrant' ? 1.62 : u.kind === 'brute' ? 1.26 : u.kind === 'warden' ? 1.18 : 1.14;
   ctx.scale(scale, scale);
   ctx.fillStyle = 'rgba(20,30,15,0.35)';
   ctx.beginPath(); ctx.ellipse(0, 20 - bob, 17, 6, 0, 0, 7); ctx.fill();
+  if (u.kind === 'tyrant' && u.alive) { // boss aura: thorn ring, pulsing
+    ctx.strokeStyle = 'rgba(255,80,56,0.85)'; ctx.lineWidth = 2.2; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.arc(0, -2, 27 + Math.sin(time / 300) * 1.6, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+  }
   if (!u.alive) {
     ctx.rotate(1.35); ctx.globalAlpha = 0.55;
   }
