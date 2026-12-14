@@ -2,12 +2,15 @@
 // the ford, save the village, or bring down the Thorn Tyrant. Terrain is the
 // argument of each map — a hedge line to hold, a river with one ford, mud
 // that swallows a charge, high ground a bow can rule from.
-// Legend: . meadow  R road  H thorn hedge  M mud  ^ high ground
+// Every map also fights under its own weather (rain, fog, wind, storm),
+// carries a secondary objective worth +50 glory, and some maps call
+// reinforcements mid-battle. Legend: . meadow  R road  H thorn hedge  M mud  ^ high ground
 //         ~ river   F ford  T thorn wall   V village
 
 export const MAPS = [
   {
-    name: '1 · The Hedge Line', objective: 'Rout the raiders', kind: 'rout', par: 6,
+    name: '1 · The Hedge Line', objective: 'Rout the raiders', kind: 'rout', par: 6, weather: 'rain',
+    secondary: 'No one falls', secondaryKind: 'no-fallen',
     intro: 'Raiders are testing the hedge. Hold the green line — cover is +25% evade.',
     rows: [
       '....H.......',
@@ -24,7 +27,9 @@ export const MAPS = [
     enemies: [['raider', 8, 2], ['raider', 9, 4], ['crossbow', 10, 3], ['raider', 8, 6], ['skirmisher', 10, 6]],
   },
   {
-    name: '2 · Mudwater Ford', objective: 'Hold the ford for 6 turns', kind: 'hold', holdTurns: 6, par: 6,
+    name: '2 · Mudwater Ford', objective: 'Hold the ford for 6 turns', kind: 'hold', holdTurns: 6, par: 6, weather: 'fog',
+    secondary: 'Slay the Brute', secondaryKind: 'slay-brute',
+    reinforcements: { turn: 3, units: [['raider', 11, 3], ['skirmisher', 11, 5]] },
     intro: 'One ford, one company. They must not cross. Mud slows everyone — use it.',
     rows: [
       '.....~~.....',
@@ -41,7 +46,8 @@ export const MAPS = [
     enemies: [['raider', 8, 3], ['raider', 9, 5], ['crossbow', 10, 4], ['skirmisher', 8, 6], ['raider', 10, 2], ['brute', 11, 4]],
   },
   {
-    name: '3 · Village of Bells', objective: 'Rout the raiders — save the village', kind: 'rout', par: 7,
+    name: '3 · Village of Bells', objective: 'Rout the raiders — save the village', kind: 'rout', par: 7, weather: 'clear',
+    secondary: 'No one falls', secondaryKind: 'no-fallen',
     intro: 'The village mends whoever stands in it. Do not let the Brute have it.',
     rows: [
       '..H.....H...',
@@ -58,7 +64,8 @@ export const MAPS = [
     enemies: [['raider', 9, 2], ['brute', 10, 4], ['crossbow', 11, 3], ['raider', 9, 6], ['skirmisher', 10, 1], ['raider', 11, 6]],
   },
   {
-    name: '4 · The Sunken Road', objective: 'Rout the ambush', kind: 'rout', par: 7,
+    name: '4 · The Sunken Road', objective: 'Rout the ambush', kind: 'rout', par: 7, weather: 'fog',
+    secondary: 'Silence the Crossbow', secondaryKind: 'slay-crossbows',
     intro: 'The road is fast and naked. The hedges on both sides are where death waits.',
     rows: [
       'HHH.RR..HHH.',
@@ -75,7 +82,9 @@ export const MAPS = [
     enemies: [['skirmisher', 2, 3], ['skirmisher', 9, 3], ['crossbow', 1, 1], ['crossbow', 10, 1], ['raider', 4, 2], ['brute', 6, 1]],
   },
   {
-    name: '5 · Two Rivers', objective: 'Rout the raiders', kind: 'rout', par: 8,
+    name: '5 · Two Rivers', objective: 'Rout the raiders', kind: 'rout', par: 8, weather: 'rain',
+    secondary: 'Win under par', secondaryKind: 'under-par',
+    reinforcements: { turn: 3, units: [['raider', 11, 4], ['crossbow', 11, 7]] },
     intro: 'Two fords, two fights. Split the company or be split by it.',
     rows: [
       '...~~...~~..',
@@ -92,7 +101,8 @@ export const MAPS = [
     enemies: [['raider', 6, 2], ['crossbow', 7, 1], ['raider', 6, 6], ['raider', 7, 5], ['skirmisher', 10, 4], ['crossbow', 11, 2]],
   },
   {
-    name: '6 · The Burning Hedge', objective: 'Rout the raiders', kind: 'rout', par: 8,
+    name: '6 · The Burning Hedge', objective: 'Rout the raiders', kind: 'rout', par: 8, weather: 'wind',
+    secondary: 'Slay the Brute', secondaryKind: 'slay-brute',
     intro: 'They hide in the hedge and shoot out of it. Odile has opinions about that. (Sapper: Burn.)',
     rows: [
       '....HHHH....',
@@ -109,7 +119,9 @@ export const MAPS = [
     enemies: [['crossbow', 5, 1], ['crossbow', 7, 1], ['raider', 4, 3], ['raider', 8, 3], ['brute', 6, 4], ['skirmisher', 3, 5], ['skirmisher', 9, 5]],
   },
   {
-    name: '7 · High Banner Hill', objective: 'Hold the hill for 7 turns', kind: 'hold', holdTurns: 7, par: 7,
+    name: '7 · High Banner Hill', objective: 'Hold the hill for 7 turns', kind: 'hold', holdTurns: 7, par: 7, weather: 'wind',
+    secondary: 'No one falls', secondaryKind: 'no-fallen',
+    reinforcements: { turn: 4, units: [['raider', 0, 8], ['raider', 11, 8]] },
     intro: 'Plant Sera on the high ground and let them come uphill into the arrows.',
     rows: [
       '.....^^.....',
@@ -126,7 +138,9 @@ export const MAPS = [
     enemies: [['raider', 1, 8], ['raider', 10, 8], ['skirmisher', 0, 6], ['skirmisher', 11, 6], ['crossbow', 2, 8], ['brute', 5, 8]],
   },
   {
-    name: '8 · The Thorn Tyrant', objective: 'Defeat the Thorn Tyrant', kind: 'boss', par: 9,
+    name: '8 · The Thorn Tyrant', objective: 'Defeat the Thorn Tyrant', kind: 'boss', par: 9, weather: 'storm',
+    secondary: 'Bring everyone home', secondaryKind: 'no-fallen',
+    reinforcements: { turn: 4, units: [['skirmisher', 0, 4], ['raider', 11, 4]] },
     intro: 'The hedge grew a crown. Cut it off. Glory for the fallen — bring everyone home if you can.',
     rows: [
       'T...HHHH...T',

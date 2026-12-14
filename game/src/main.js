@@ -1,8 +1,10 @@
 // THORNBANNER — hold the hedge line. A complete turn-based tactics campaign:
-// 8 maps that end, 6 unit classes whose abilities combine, terrain that
-// changes the plan, a readable turn order, and damage previews before you
-// commit. Click a unit, click a blue tile to move, click a red-ringed enemy
-// to preview, click again to strike. Space ends the turn, Tab cycles units.
+// 8 maps that end under rain, fog, wind and storm, 6 unit classes whose
+// abilities combine into a combo chain, secondary objectives, mid-battle
+// reinforcements, a memorial wall for the fallen, terrain that changes the
+// plan, a readable turn order, and damage previews before you commit.
+// Click a unit, click a blue tile to move, click a red-ringed enemy to
+// preview, click again to strike. Space ends the turn, Tab cycles units.
 
 import { COLS, ROWS, TERRAIN, terrainAt, movementField, rangeTiles, canHitFrom, manhattan, key } from './board-and-terrain.js';
 import { CLASSES, ENEMY_KINDS, COMPANY, makeUnit } from './unit-classes.js';
@@ -11,6 +13,7 @@ import { previewAttack, resolveStrike } from './damage-preview.js';
 import { planEnemyMove } from './enemy-ai.js';
 import { CELL, BOARD_X, BOARD_Y, tileCenter, drawTerrain, drawUnit, pill, roundRect } from './render-board.js';
 import { sfx, toggleMute, muted } from './sound.js';
+import { WEATHER, weatherMod, comboBonus } from './weather-and-combos.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -19,6 +22,7 @@ const params = new URLSearchParams(location.search);
 const rng = Math.random;
 
 const save = JSON.parse(localStorage.getItem('thornbanner') || '{"unlocked":1,"medals":{},"glory":0}');
+save.stars = save.stars || {}; save.memorial = save.memorial || [];
 function persist() { localStorage.setItem('thornbanner', JSON.stringify(save)); }
 
 let screen = 'title';           // title | campaign | battle
@@ -49,10 +53,12 @@ function startBattle(mapIdx, opts = {}) {
     mapIdx, map, board, units, turn: 1, phase: 'player',
     selected: null, field: null, previewTarget: null, abilityMode: false,
     log: [], floaters: [], glory: 0, fallen: [], over: false, result: null,
+    weather: map.weather || 'clear', combo: 0, bestCombo: 0, reinforced: false,
     skirmish: !!opts.skirmish, busy: false, preMove: null, startedAt: performance.now(),
   };
   log(map.intro);
-  log(`Objective: ${map.objective}.`);
+  log(`Objective: ${map.objective}. Secondary: ${map.secondary} (+50 glory).`);
+  log(`${WEATHER[battle.weather].icon} Weather: ${WEATHER[battle.weather].blurb}.`);
   screen = 'battle';
   selectUnit(units.find(u => u.side === 'player'));
 }
@@ -96,8 +102,16 @@ function checkEnd() {
   battle.over = true;
   const fallenNames = battle.fallen;
   const medal = win ? (battle.turn <= battle.map.par && !fallenNames.length ? 'GOLD' : battle.turn <= battle.map.par + 2 ? 'SILVER' : 'BRONZE') : null;
-  const glory = win ? 100 + Math.max(0, (battle.map.par + 3 - battle.turn)) * 15 + players().filter(u => u.alive).length * 10 : 0;
-  battle.result = { win, medal, glory, turns: battle.turn, fallen: fallenNames };
+  const secondary = win && secondaryDone();
+  const glory = win ? 100 + Math.max(0, (battle.map.par + 3 - battle.turn)) * 15
+    + players().filter(u => u.alive).length * 10 + (secondary ? 50 : 0) : 0;
+  battle.result = { win, medal, glory, turns: battle.turn, fallen: fallenNames, secondary };
+  for (const n of fallenNames) {
+    const entry = `${n} — fell on ${(battle.map.name.split('· ')[1] || battle.map.name)}`;
+    if (!save.memorial.some(m => m.startsWith(n + ' '))) save.memorial.push(entry);
+  }
+  if (secondary && !battle.skirmish) save.stars[battle.mapIdx] = true;
+  persist();
   if (win && !battle.skirmish) {
     save.unlocked = Math.max(save.unlocked, Math.min(8, battle.mapIdx + 2));
     const rank = { GOLD: 3, SILVER: 2, BRONZE: 1 };
@@ -106,6 +120,54 @@ function checkEnd() {
   }
   if (win) sfx.win(); else sfx.lose();
   return true;
+}
+
+function secondaryDone() {
+  switch (battle.map.secondaryKind) {
+    case 'no-fallen': return battle.fallen.length === 0;
+    case 'slay-brute': return enemies().filter(e => e.kind === 'brute').every(e => !e.alive);
+    case 'slay-crossbows': return enemies().filter(e => e.kind === 'crossbow').every(e => !e.alive);
+    case 'under-par': return battle.turn < battle.map.par;
+    default: return false;
+  }
+}
+
+// The Tyrant at half health: the hedge wakes up angry — +2 damage and
+// +1 range for the rest of the fight, announced where everyone can see it.
+function maybeEnrage(u) {
+  if (u.kind !== 'tyrant' || !u.alive || u.enraged || u.hp > u.maxHp / 2) return;
+  u.enraged = true; u.dmg += 2; u.maxRange += 1;
+  floater(u.x, u.y, '🌩 THORNS AWAKEN! +2 DMG', '#ff8a7a');
+  log('🌩 The Thorn Tyrant is wounded — THORNS AWAKEN: +2 damage, +1 range!');
+  sfx.crit();
+}
+
+// Mid-battle reinforcements march in from the map edge on their turn.
+function spawnReinforcements() {
+  const r = battle.map.reinforcements;
+  if (!r || battle.reinforced || battle.turn < r.turn) return;
+  battle.reinforced = true;
+  let arrived = 0;
+  for (const [kind, x, y] of r.units) {
+    const spots = [[x, y], [x, y + 1], [x, y - 1], [x + (x === 0 ? 1 : -1), y]];
+    const spot = spots.find(([sx, sy]) => sx >= 0 && sy >= 0 && sx < COLS && sy < ROWS
+      && TERRAIN[battle.board[sy][sx]].passable && !unitAt(sx, sy));
+    if (!spot) continue;
+    const u = makeUnit(kind, 'enemy', spot[0], spot[1]);
+    battle.units.push(u); arrived++;
+    floater(spot[0], spot[1], '⚠ REINFORCEMENTS', '#ff8a7a');
+  }
+  if (arrived) { log(`⚠ Enemy reinforcements arrive — ${arrived} more to defeat!`); sfx.bell(); }
+}
+
+function bumpCombo(u, why) {
+  if (u.side !== 'player') return;
+  battle.combo++;
+  battle.bestCombo = Math.max(battle.bestCombo, battle.combo);
+  if (battle.combo >= 2) {
+    floater(u.x, u.y, `COMBO x${battle.combo} +${comboBonus(battle.combo)} dmg next`, '#ffd873');
+    log(`Combo x${battle.combo} (${why}) — next strike +${comboBonus(battle.combo)} damage.`);
+  }
 }
 
 function afterAction(u) {
@@ -121,6 +183,8 @@ function afterAction(u) {
 async function strike(attacker, defender, opts = {}) {
   if (attacker.maxRange > 1) sfx.bow(); else sfx.spear();
   await sleep(opts.fast ? 0 : 160);
+  opts = { ...opts, weather: battle.weather,
+    combo: attacker.side === 'player' ? battle.combo : 0 };
   const r = resolveStrike(battle.board, battle.units, attacker, defender, rng, opts);
   floater(defender.x, defender.y, r.text, r.hit ? (r.crit ? '#ffd873' : '#ffffff') : '#bcd6ff');
   if (r.hit) { if (r.crit) sfx.crit(); else sfx.hit(); } else sfx.miss();
@@ -130,12 +194,14 @@ async function strike(attacker, defender, opts = {}) {
   if (r.killed) {
     sfx.fall();
     if (defender.side === 'player') battle.fallen.push(defender.name);
-    else battle.glory += defender.kind === 'tyrant' ? 150 : 25;
+    else { battle.glory += defender.kind === 'tyrant' ? 150 : 25; bumpCombo(attacker, 'kill'); }
   }
+  maybeEnrage(defender);
   await sleep(opts.fast ? 0 : 320);
   // Counterattack, if the defender still stands and can reach back.
   if (defender.alive && r.preview.counter && !opts.noCounter) {
-    const back = resolveStrike(battle.board, battle.units, defender, attacker, rng, { dmgBonus: -2 });
+    const back = resolveStrike(battle.board, battle.units, defender, attacker, rng,
+      { dmgBonus: -2, weather: battle.weather });
     floater(attacker.x, attacker.y, back.hit ? `counter ${back.dmg}` : 'counter MISS', '#ffb3a3');
     log(back.hit ? `${defender.name} counters ${attacker.name} for ${back.dmg}` : `${defender.name}'s counter misses`);
     if (back.killed) {
@@ -213,6 +279,7 @@ async function useAbility(x, y) {
     await sleep(320);
   }
   u.cooldown = u.cooldownMax;
+  bumpCombo(u, u.ability);
   battle.busy = false;
   afterAction(u);
 }
@@ -228,6 +295,7 @@ async function rally() {
   }
   log(`${u.name} rallies the company (+6 HP around the banner)`);
   u.cooldown = u.cooldownMax;
+  bumpCombo(u, 'Rally');
   await sleep(350);
   battle.busy = false;
   afterAction(u);
@@ -235,6 +303,7 @@ async function rally() {
 
 async function endTurn(fast = false) {
   if (!battle || battle.over || battle.phase !== 'player' || battle.busy) return;
+  battle.combo = 0;
   battle.phase = 'enemy';
   battle.selected = null; battle.field = null; battle.previewTarget = null;
   log(`— Enemy turn ${battle.turn} —`);
@@ -263,6 +332,7 @@ async function endTurn(fast = false) {
     }
   }
   log(`— Your turn ${battle.turn}: ${battle.map.objective} —`);
+  spawnReinforcements();
   if (!checkEnd()) selectUnit(players().find(p => p.alive));
 }
 
@@ -430,16 +500,21 @@ function drawSidePanel() {
   text(battle.map.name, X + 18, 82, 23, '#ffd873', true);
   pill(ctx, X + 18, 98, `🎯 ${battle.map.objective}`, { size: 15, bg: '#7e1f16', border: '#ffb3a3' });
   pill(ctx, X + 330, 98, `Turn ${battle.turn}${battle.map.kind === 'hold' ? ' / ' + battle.map.holdTurns : ''} · par ${battle.map.par}`, { size: 14 });
+  const wth = WEATHER[battle.weather];
+  pill(ctx, X + 18, 128, `${wth.icon} ${wth.name.toUpperCase()}`, { size: 14, bg: '#274e78', border: '#bcd6ff' });
+  pill(ctx, X + 196, 128, battle.combo >= 2 ? `🔥 COMBO x${battle.combo} (+${comboBonus(battle.combo)} dmg)` : `Combo x${battle.combo}`,
+    { size: 14, bg: battle.combo >= 2 ? '#8f5a18' : 'rgba(60,60,52,0.9)', border: '#ffd873' });
+  text(`★ Secondary objective: ${battle.map.secondary} (+50 glory)`, X + 18, 168, 13.5, '#ffe9b8', true);
   const sel = battle.selected;
-  let y = 150;
+  let y = 198;
   if (sel) {
     const cls = CLASSES[sel.kind];
     text(`${sel.name} — ${sel.className}`, X + 18, y, 21, '#fff', true);
-    text(`HP ${sel.hp}/${sel.maxHp} · Move ${sel.move} · Range ${sel.minRange}-${sel.maxRange} · Dmg ${sel.dmg} · Hit ${sel.hit}%`, X + 18, y + 26, 15, '#d9e6c8');
-    text(cls.blurb, X + 18, y + 50, 13.5, '#b9c4a6');
+    text(`HP ${sel.hp}/${sel.maxHp} · Move ${sel.move} · Range ${sel.minRange}-${sel.maxRange} · Dmg ${sel.dmg} · Hit ${sel.hit}%`, X + 18, y + 24, 15, '#d9e6c8');
+    text(cls.blurb, X + 18, y + 46, 13.5, '#b9c4a6');
     const terr = terrainAt(battle.board, sel.x, sel.y);
-    text(`Standing: ${terr.name} — ${terr.blurb}`, X + 18, y + 72, 13.5, '#ffe9b8');
-    y += 92;
+    text(`Standing: ${terr.name} — ${terr.blurb} · ${wth.blurb}`, X + 18, y + 66, 13, '#ffe9b8');
+    y += 84;
     if (battle.phase === 'player' && !sel.acted && !battle.over) {
       const cd = sel.cooldown > 0;
       button(X + 18, y, 248, 42, cd ? `✦ ${sel.ability} (${sel.cooldown})` : `✦ ${sel.ability}`,
@@ -467,12 +542,17 @@ function drawSidePanel() {
     const inRange = canHitFrom(battle.board, sel, tgt);
     text(`⚔ ${sel.name} → ${tgt.name} (${tgt.className})`, X + 30, y + 24, 18, '#fff', true);
     if (inRange) {
-      const p = previewAttack(battle.board, battle.units, sel, tgt);
+      const p = previewAttack(battle.board, battle.units, sel, tgt,
+        { weather: battle.weather, combo: battle.combo });
       text(`Damage ${p.dmg}${p.lethal ? ' ☠LETHAL' : ''} · Hit ${p.hit}% · Crit ${p.crit}%`, X + 30, y + 50, 16.5, '#ffd873', true);
       text(p.counter ? `Counterattack back: ${p.counter.dmg} dmg at ${p.counter.hit}%` : 'No counterattack — safe shot.', X + 30, y + 72, 14.5, '#ffb3a3');
       const notes = p.notes.length ? p.notes : ['Clean shot, no terrain tricks.'];
-      text(notes.slice(0, 2).join(' · '), X + 30, y + 94, 12.5, '#bcd6ff');
-      if (notes.length > 2) text(notes.slice(2).join(' · '), X + 30, y + 113, 12.5, '#bcd6ff');
+      const lines = [''];
+      for (const n of notes) {
+        if ((lines[lines.length - 1] + ' · ' + n).length > 66 && lines.length < 2) lines.push(n);
+        else lines[lines.length - 1] = lines[lines.length - 1] ? lines[lines.length - 1] + ' · ' + n : n;
+      }
+      lines.forEach((l, i) => text(l, X + 30, y + 94 + i * 19, 12.5, '#bcd6ff'));
       button(X + Wp - 176, y + 34, 148, 48, '⚔ ATTACK', () => doAttack(tgt), { bg: '#8f2418', border: '#ffd873', size: 18 });
     } else {
       text(`Out of range (${manhattan(sel, tgt)} tiles; ${sel.name} reaches ${sel.minRange}-${sel.maxRange}). Move first.`, X + 30, y + 54, 15, '#ffb3a3');
@@ -482,12 +562,13 @@ function drawSidePanel() {
   }
   // Battle log
   text('BATTLE LOG', X + 18, y + 6, 13, '#8a7a52', true);
-  battle.log.slice(0, 5).forEach((line, i) => {
+  battle.log.slice(0, 4).forEach((line, i) => {
     text(line.length > 74 ? line.slice(0, 74) + '…' : line, X + 18, y + 28 + i * 20, 13, i === 0 ? '#f3ead2' : '#a9b596');
   });
   // Legend + end turn
-  const ly = 612;
+  const ly = 618;
   text('Hedge +25% evade · High +1 bow range · Mud slow · Ford crosses · Village mends', X + 18, ly, 12.5, '#8fa37a');
+  // (weather + combo are priced into every preview above)
   button(X + 18, ly + 16, 330, 52, battle.phase === 'player' ? `▶ END TURN ${battle.turn}  (Space)` : '✖ Enemy moving…',
     () => endTurn(), { bg: '#274e78', border: '#ffd873', size: 19, disabled: battle.phase !== 'player' || battle.over });
   button(X + 360, ly + 16, 170, 52, '☰ Campaign', () => { screen = 'campaign'; });
@@ -499,6 +580,7 @@ function drawBattle(time) {
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   drawTurnOrder();
   drawTerrain(ctx, battle.board, time);
+  drawWeather(time);
   drawOverlays();
   const sorted = battle.units.slice().sort((a, b) => a.y - b.y);
   for (const u of sorted) { if (u.flash > 0) u.flash -= 0.04; drawUnit(ctx, u, time); }
@@ -522,6 +604,45 @@ function drawBattle(time) {
   if (battle.over && battle.result) drawResult();
 }
 
+function drawWeather(time) {
+  // Rain streaks, fog bands, wind-blown leaves, storm gloom — light enough
+  // that the board and overlays stay readable underneath.
+  const bx = BOARD_X, by = BOARD_Y, bw = COLS * CELL, bh = ROWS * CELL;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.clip();
+  if (battle.weather === 'rain' || battle.weather === 'storm') {
+    if (battle.weather === 'storm') {
+      ctx.fillStyle = `rgba(24,26,44,${0.16 + 0.05 * Math.sin(time / 900)})`;
+      ctx.fillRect(bx, by, bw, bh);
+    }
+    ctx.strokeStyle = 'rgba(174,205,255,0.5)'; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i = 0; i < 90; i++) {
+      const x = bx + ((i * 173 + time / 6) % (bw + 60)) - 30;
+      const y = by + ((i * 271 + time / 2.2) % (bh + 40)) - 20;
+      ctx.moveTo(x, y); ctx.lineTo(x - 5, y + 15);
+    }
+    ctx.stroke();
+  } else if (battle.weather === 'fog') {
+    for (let i = 0; i < 5; i++) {
+      const y = by + ((i * 137 + time / 90) % (bh + 90)) - 45;
+      const g = ctx.createLinearGradient(0, y - 34, 0, y + 34);
+      g.addColorStop(0, 'rgba(226,232,222,0)');
+      g.addColorStop(0.5, 'rgba(226,232,222,0.34)');
+      g.addColorStop(1, 'rgba(226,232,222,0)');
+      ctx.fillStyle = g; ctx.fillRect(bx, y - 34, bw, 68);
+    }
+  } else if (battle.weather === 'wind') {
+    ctx.fillStyle = 'rgba(168,198,134,0.75)';
+    for (let i = 0; i < 42; i++) {
+      const x = bx + ((i * 211 + time / 3.4) % (bw + 40)) - 20;
+      const y = by + ((i * 149 + Math.sin(time / 500 + i) * 16) % bh + bh) % bh;
+      ctx.beginPath(); ctx.ellipse(x, y, 4.5, 2.2, time / 700 + i, 0, 7); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
 function drawResult() {
   const r = battle.result;
   ctx.fillStyle = 'rgba(10,14,8,0.72)'; ctx.fillRect(0, 0, W, H);
@@ -530,7 +651,9 @@ function drawResult() {
   text(battle.map.name + ' — ' + battle.map.objective, 640, 248, 17, '#d9e6c8', false, 'center');
   if (r.win) {
     text(`Medal: ${r.medal}    Turns: ${r.turns} (par ${battle.map.par})    Glory +${r.glory}`, 640, 292, 19, '#fff', true, 'center');
-    text(`Company standing: ${players().filter(p => p.alive).length}/6`, 640, 326, 16, '#b9c4a6', false, 'center');
+    text(`Company standing: ${players().filter(p => p.alive).length}/6 · Best combo x${battle.bestCombo}`, 640, 326, 16, '#b9c4a6', false, 'center');
+    text(r.secondary ? `★ Secondary complete: ${battle.map.secondary} (+50 glory)`
+      : `☆ Secondary missed: ${battle.map.secondary}`, 640, 348, 15, r.secondary ? '#ffd873' : '#a9b596', true, 'center');
   }
   if (r.fallen.length) {
     text('Glory for the fallen:', 640, 362, 16, '#ffb3a3', true, 'center');
@@ -570,11 +693,11 @@ function drawTitle(time) {
   text('Turn-based tactics where terrain is the plan: hedge cover, mud,', 68, 232, 19, '#d9e6c8');
   text('high ground and one ford — and a damage preview before you commit.', 68, 260, 19, '#d9e6c8');
   let x = 64;
-  for (const s of ['8 campaign maps', '6 unit classes', '4 enemy kinds + boss', 'turn order ribbon']) {
+  for (const s of ['8 campaign maps', '6 unit classes', 'rain · fog · storm', 'turn order ribbon']) {
     x += pill(ctx, x, 292, s, { size: 15, bg: '#31481f', border: '#d8c9a3' }) + 10;
   }
   x = 64;
-  for (const s of ['flanking & cover', 'abilities that combine', 'glory for the fallen']) {
+  for (const s of ['combo chains', 'secondary objectives', 'reinforcements', 'memorial wall']) {
     x += pill(ctx, x, 338, s, { size: 15, bg: '#274e78', border: '#bcd6ff' }) + 10;
   }
   button(64, 404, 300, 60, '▶ CAMPAIGN', () => { screen = 'campaign'; }, { bg: '#31481f', border: '#ffd873', size: 24 });
@@ -618,8 +741,12 @@ function drawHelp() {
     'Flank an enemy (ally beside it) for +2 damage and +10% hit.',
     '',
     'Maps end: rout them, hold the ford/hill, or kill the Thorn Tyrant.',
+    'Weather matters: rain/fog/wind/storm are priced into the preview.',
+    'Kills + abilities chain a COMBO: +1 damage per link (max +3).',
+    '★ Secondary objective per map pays +50 glory; reinforcements may',
+    'march in mid-battle; the fallen are carved on the memorial wall.',
   ];
-  lines.forEach((l, i) => text(l, 348, 176 + i * 25, 16.5, '#f3ead2'));
+  lines.forEach((l, i) => text(l, 348, 168 + i * 23, 16, '#f3ead2'));
   button(540, 566, 200, 46, 'Close (H)', () => { showHelp = false; });
 }
 
@@ -630,6 +757,10 @@ function drawCampaign() {
   text('🌿 THORNBANNER — CAMPAIGN', 56, 62, 40, '#ffd873', true);
   pill(ctx, 56, 92, `Glory ${save.glory}`, { size: 16, bg: '#31481f', border: '#ffd873' });
   pill(ctx, 200, 92, `Maps unlocked ${save.unlocked}/8`, { size: 16 });
+  if (save.memorial.length) {
+    pill(ctx, 398, 92, `✝ MEMORIAL WALL: ${save.memorial.map(m => m.split(' — ')[0]).join(' · ')}`,
+      { size: 14, bg: '#3a2b3f', border: '#c9a8d8' });
+  }
   // winding path of map nodes
   const pos = MAPS.map((m, i) => ({ x: 120 + i * 148, y: 300 + Math.sin(i * 1.15) * 92 }));
   ctx.strokeStyle = '#8a7a52'; ctx.lineWidth = 5; ctx.setLineDash([12, 9]);
@@ -643,6 +774,8 @@ function drawCampaign() {
     if (medal) text(medal, p.x, p.y + 20, 12, '#ffd873', true, 'center');
     text(m.name.split('· ')[1] || m.name, p.x, p.y + 66, 15, unlocked ? '#f3ead2' : '#8a8a7a', true, 'center');
     text(m.objective, p.x, p.y + 88, 12, '#b9c4a6', false, 'center');
+    text(`${WEATHER[m.weather].icon} ${WEATHER[m.weather].name}${save.stars[i] ? ' · ★ secondary' : ''}`,
+      p.x, p.y + 106, 11.5, save.stars[i] ? '#ffd873' : '#8fa37a', save.stars[i], 'center');
     if (unlocked) buttons.push({ x: p.x - 52, y: p.y - 52, w: 104, h: 104, action: () => startBattle(i) });
   });
   text('THE COMPANY', 56, 548, 16, '#8a7a52', true);
@@ -717,6 +850,8 @@ function stageShot(name) {
     save.unlocked = Math.max(save.unlocked, 6);
     save.medals = { 0: 'GOLD', 1: 'SILVER', 2: 'GOLD', 3: 'BRONZE', 4: 'SILVER' };
     save.glory = Math.max(save.glory, 640);
+    save.stars = { 0: true, 2: true, 4: true };
+    save.memorial = ['Pell — fell on Mudwater Ford', 'Marta — fell on The Sunken Road'];
     screen = 'campaign'; return;
   }
   if (name === 'climax') {
@@ -725,15 +860,19 @@ function stageShot(name) {
     const P = players(), E = enemies();
     place(P[5], 6, 4, 19); place(P[0], 5, 4, 14); place(P[1], 3, 6); place(P[3], 5, 6, 12);
     place(P[2], 7, 6); place(P[4], 4, 7);
-    place(E[0], 6, 3, 21); // Tyrant, wounded, Hollis in his face, Bram flanking
+    place(E[0], 6, 3, 18); // Tyrant below half — THORNS AWAKEN, Hollis in his face
+    E[0].enraged = true; E[0].dmg += 2; E[0].maxRange += 1;
+    battle.combo = 2; battle.bestCombo = 3;
     place(E[1], 7, 4, 12); place(E[2], 8, 5, 9);
     battle.turn = 6;
-    battle.log = ['Wren → Thorn Tyrant: MISS — 61% vs Thorn Hedge cover -25% hit',
-      'Bram hits Brute for 13 (CRIT) — fallen!', 'Sera rallies the company (+6 HP around the banner)',
-      'Objective: Defeat the Thorn Tyrant.'];
+    battle.log = ['🌩 The Thorn Tyrant is wounded — THORNS AWAKEN: +2 damage, +1 range!',
+      'Bram hits Brute for 13 (CRIT) — fallen! Combo x2.',
+      'Wren → Thorn Tyrant: MISS — 56% vs Thorn Hedge cover -25% hit, storm -5%',
+      'Objective: Defeat the Thorn Tyrant. ★ Bring everyone home.'];
     battle.floaters = [
-      { x: 7, y: 4, text: 'CRIT 13!', color: '#ffd873', t: performance.now() + 1800 },
-      { x: 8, y: 5, text: 'ROOTED -3', color: '#a8c686', t: performance.now() + 1600 },
+      { x: 6, y: 3, text: '🌩 THORNS AWAKEN!', color: '#ff8a7a', t: performance.now() - 150 },
+      { x: 7, y: 4, text: 'CRIT 13!', color: '#ffd873', t: performance.now() - 250 },
+      { x: 8, y: 5, text: 'ROOTED -3', color: '#a8c686', t: performance.now() - 350 },
     ];
     selectUnit(P[5]); // Warden beside the Tyrant
     battle.previewTarget = E[0];
@@ -754,11 +893,13 @@ function stageShot(name) {
   place(E[0], 6, 4, 13); place(E[1], 7, 5); place(E[3], 8, 6, 9); place(E[4], 7, 2);
   P[3].acted = true;
   battle.turn = 3;
-  battle.log = ['Bram hits Raider for 11 — flanked!', "Sera's banner: allies within 2 deal +2",
-    'Hollis roots the Skirmisher in place', 'Objective: Rout the raiders.'];
+  battle.combo = 2; battle.bestCombo = 2;
+  battle.log = ['Bram hits Raider for 11 — flanked! Combo x2 (+2 dmg next).',
+    "Sera's banner: allies within 2 deal +2 · 🌧 rain: bows -10% hit",
+    'Hollis roots the Skirmisher in place', 'Objective: Rout the raiders. ★ No one falls.'];
   battle.floaters = [
-    { x: 6, y: 4, text: '11 flanked!', color: '#ffffff', t: performance.now() + 1800 },
-    { x: 4, y: 5, text: 'ROOTED', color: '#a8c686', t: performance.now() + 1500 },
+    { x: 6, y: 4, text: '11 flanked!', color: '#ffffff', t: performance.now() - 250 },
+    { x: 4, y: 5, text: 'ROOTED', color: '#a8c686', t: performance.now() - 450 },
   ];
   selectUnit(P[1]);
   battle.previewTarget = E[2];
@@ -820,6 +961,34 @@ async function autotest() {
       }
     }
     ok('enemy AI plans legal moves on all maps', aiOk);
+    // weather + combo are priced into the preview, honestly
+    startBattle(0);
+    ok('map 1 fights in rain', battle.weather === 'rain');
+    const archer = players()[1], prey = enemies()[0];
+    prey.x = archer.x + 3; prey.y = archer.y;
+    const dry = previewAttack(battle.board, battle.units, archer, prey, { weather: 'clear' });
+    const wet = previewAttack(battle.board, battle.units, archer, prey, { weather: 'rain' });
+    ok('rain costs the bow 10% hit', wet.hit === dry.hit - 10
+      && wet.notes.some(n => n.includes('Rain')));
+    battle.combo = 2;
+    const chained = previewAttack(battle.board, battle.units, archer, prey,
+      { weather: 'rain', combo: battle.combo });
+    ok('combo x2 adds +2 damage', chained.dmg === wet.dmg + 2);
+    ok('secondary no-fallen holds', secondaryDone() === true);
+    battle.fallen.push('Bram');
+    ok('secondary breaks when someone falls', secondaryDone() === false);
+    // reinforcements march in on schedule
+    startBattle(1);
+    const before = enemies().length;
+    battle.turn = 3; spawnReinforcements();
+    ok('reinforcements arrive turn 3', enemies().length > before && battle.reinforced);
+    // the Tyrant enrages at half health
+    startBattle(7);
+    const tyrant = enemies().find(e => e.kind === 'tyrant');
+    tyrant.hp = Math.floor(tyrant.maxHp / 2);
+    maybeEnrage(tyrant);
+    ok('tyrant enrages: +2 dmg, +1 range', tyrant.enraged && tyrant.dmg === 13 && tyrant.maxRange === 3);
+    ok('every map has weather + secondary', MAPS.every(m => WEATHER[m.weather] && m.secondary));
   } catch (err) {
     results.push('FAIL exception: ' + err.message);
   }
